@@ -26,10 +26,10 @@ import {
 const DEBUG = true // logs each event to the console (guide's recommended verification aid)
 
 // --- SDK config ----------------------------------------------------------
-// Which SDK bundle to load. Default is the copy in public/sdk (a build of SDK 0.6.0, which has
-// the instant greeting). Set VITE_SS_SDK_URL to use another one, e.g. the CDN:
+// Which SDK bundle to load. Default is the test build of SDK 0.6.0 on the CDN (it has the
+// instant greeting). Set VITE_SS_SDK_URL to use another one, e.g. the released bundle:
 //   VITE_SS_SDK_URL=https://d1iba7cd9se7zf.cloudfront.net/main.js
-const SDK_URL = import.meta.env.VITE_SS_SDK_URL || '/sdk/main.js'
+const SDK_URL = import.meta.env.VITE_SS_SDK_URL || 'https://d1iba7cd9se7zf.cloudfront.net/main_test_ss.js'
 
 export const AGENT = {
   apiKey: '8e4584836ed94c0a41f2011f8e982bbc923f5659cf477c9d',
