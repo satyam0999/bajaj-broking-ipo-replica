@@ -6,6 +6,7 @@ import IPOPage from './pages/IPOPage'
 import IPODetailPage from './pages/IPODetailPage'
 import { IPOProvider } from './IPOContext'
 import { initSquadStackBridge } from './squadstack'
+import VoiceAgent from './components/VoiceAgent'
 
 const PAGES = {
   current: {
@@ -56,7 +57,7 @@ const PAGES = {
 
 export default function App() {
   useEffect(() => {
-    initSquadStackBridge() // onCallStarted + bot->page (switch-tab / apply-filter) listeners
+    initSquadStackBridge() // bot->page (switch-tab / apply-filter) listeners
   }, [])
 
   return (
@@ -85,6 +86,8 @@ export default function App() {
         <Route path="/ipo" element={<Navigate to="/ipo/current-ipo" replace />} />
         <Route path="*" element={<Navigate to="/ipo/current-ipo" replace />} />
       </Routes>
+      {/* Mounted once, outside the routes, so a call survives tab navigation. */}
+      <VoiceAgent />
     </IPOProvider>
   )
 }

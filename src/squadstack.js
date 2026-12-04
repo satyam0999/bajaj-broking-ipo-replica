@@ -1,4 +1,7 @@
-// SquadStack Voice Agent — page <-> bot wiring.
+// SquadStack Voice Agent — page <-> bot wiring, SDK-direct (no widget).
+//
+// The headless SDK bundle is loaded once (loadSdk) and driven by
+// src/components/VoiceAgent.jsx, which renders the call UI.
 //
 // PAGE -> BOT (we send):
 //   "ipo-page-loaded"  — current screen, sent on page load AND again the moment
@@ -6,7 +9,7 @@
 //                        always has the on-screen IPOs when the conversation starts.
 //   "ipo-tab-switched" — sent when the user (or the bot) switches tab.
 //
-// BOT -> PAGE (we listen, via the SDK's "squadstack:agent-event" DOM event):
+// BOT -> PAGE (we listen, via the SDK's "conversationalagent:agent-event" DOM event):
 //   "switch-tab"       — bot navigates the page to a tab (renders that component).
 //   "apply-filter"     — bot applies the All/MainBoard/SME filter.
 //   "request-ipo-data" — bot asks for the current screen; we reply with it.
@@ -22,14 +25,81 @@ import {
 
 const DEBUG = true // logs each event to the console (guide's recommended verification aid)
 
-// Exactly how Bajaj's site does it: always call sendPageEvent, unconditionally.
-// The widget itself decides the transport — during a live call it rides the
-// WebRTC/RTVI data channel. We don't gate on call state (an earlier gate using
-// getConversationId() could wrongly suppress a real mid-call send). try/catch
-// just stops a pre-call "bot not initialized" throw from bubbling into React.
+// --- SDK config ----------------------------------------------------------
+// Which SDK bundle to load. Default is the copy in public/sdk (a build of SDK 0.6.0, which has
+// the instant greeting). Set VITE_SS_SDK_URL to use another one, e.g. the CDN:
+//   VITE_SS_SDK_URL=https://d1iba7cd9se7zf.cloudfront.net/main.js
+const SDK_URL = import.meta.env.VITE_SS_SDK_URL || '/sdk/main.js'
+
+export const AGENT = {
+  apiKey: '8e4584836ed94c0a41f2011f8e982bbc923f5659cf477c9d',
+  displayName: 'Bajaj Broking Blu',
+  avatarUrl: 'https://complogosapi.cmots.com/complogodata/FusionCXLtd_51200132_95471.png',
+  sdkConfig: {
+    agentName: 'Ananya',
+    botType: 'omnichannel',
+    script: 'tagging',
+    agentConfigReferenceId: 'VYIULWKL1S',
+    promptReferenceId: 'SX4874',
+    // Instant greeting: the SDK asks /bot/connect for the greeting clip and plays it while the
+    // call connects. Needs call_config.instant_greeting enabled on the agent too; with that off
+    // (or VITE_SS_INSTANT_GREETING=false here) the bot speaks its greeting as before.
+    instantGreeting: import.meta.env.VITE_SS_INSTANT_GREETING !== 'false',
+    debug: DEBUG,
+  },
+  customer: {
+    name: 'Anonymous',
+    email: 'anonymous@example.com',
+    phone: '8588069477',
+  },
+}
+
+function getSdk() {
+  if (typeof window === 'undefined') return null
+  return window.conversationalAgentSDK || window.squadStackBotSDK || null
+}
+
+// Loads the SDK bundle once and resolves with its global.
+let sdkPromise = null
+export function loadSdk() {
+  if (getSdk()) return Promise.resolve(getSdk())
+  if (sdkPromise) return sdkPromise
+  sdkPromise = new Promise((resolve, reject) => {
+    const el = document.createElement('script')
+    el.type = 'module' // the SDK is built as an ES bundle
+    el.src = SDK_URL
+    el.onload = () => {
+      const sdk = getSdk()
+      if (sdk) resolve(sdk)
+      else reject(new Error('SquadStack SDK loaded but its global is missing'))
+    }
+    el.onerror = () => reject(new Error(`Could not load the SquadStack SDK from ${SDK_URL}`))
+    document.head.appendChild(el)
+  }).catch((e) => {
+    sdkPromise = null // let the next click retry
+    throw e
+  })
+  return sdkPromise
+}
+
+// Page events ride the WebRTC/RTVI data channel, which exists only while a call
+// is live (from the SDK's "bot-ready" until the call ends). VoiceAgent reports
+// that through setCallLive(). Outside it there is nobody to send to, and the SDK
+// would raise an error, so the event is skipped; the current screen is sent
+// again the moment the call goes live (handleCallStarted).
+let callLive = false
+export function setCallLive(live) {
+  callLive = live
+}
+
 function sendPageEvent(name, payload) {
   try {
-    window.SquadStack?.sendPageEvent?.(name, payload)
+    const sdk = getSdk()
+    if (!sdk || !callLive) {
+      if (DEBUG) console.log('[WebRTC → bot] not sent (no live call) →', name)
+      return
+    }
+    sdk.sendPageEvent(name, payload)
     // Console view of EXACTLY what we push onto the WebRTC data channel.
     if (DEBUG) {
       console.log(
@@ -117,21 +187,22 @@ export function notifyIPOView({ pageType /*, bucket, filter, items */ }) {
 }
 
 // --- Call connect: hand the bot the current screen -----------------------
-// Fired by the widget (callbacks.onCallStarted) the moment the WebRTC call is
-// live and the bot is ready — i.e. the first instant sendPageEvent is actually
-// delivered. We resend the current screen as "ipo-page-loaded" so the bot opens
-// the conversation already knowing which IPOs are on screen.
-function handleCallStarted(conversationId) {
+// Called by VoiceAgent on the SDK's "bot-ready" event — the moment the WebRTC
+// call is live and the first instant sendPageEvent is actually delivered. We
+// resend the current screen as "ipo-page-loaded" so the bot opens the
+// conversation already knowing which IPOs are on screen.
+export function handleCallStarted(conversationId) {
   if (DEBUG) console.log('[SquadStack] call connected →', conversationId, '· sending current tab')
   const v = currentView
   if (v) sendPageEvent('ipo-page-loaded', { pageType: v.pageType })
 }
 
 // --- Bot -> page control -------------------------------------------------
-// The SDK dispatches a DOM CustomEvent ("squadstack:agent-event", and the
-// legacy "conversationalagent:agent-event") whenever the bot wants the page to
-// do something. We drive the real UI by clicking the matching tab/filter
-// element (tagged with data-tab / data-filter), exactly as the guide suggests.
+// The SDK dispatches a DOM CustomEvent ("conversationalagent:agent-event", plus
+// the deprecated alias "squadstack:agent-event" with the same detail) whenever
+// the bot wants the page to do something. We listen to one of them only, so an
+// action is not handled twice. We drive the real UI by clicking the matching
+// tab/filter element (tagged with data-tab / data-filter).
 function handleAgentEvent(e) {
   const d = e?.detail || {}
   const eventName = d.eventName || d.name || d.type
@@ -159,9 +230,6 @@ let bridgeReady = false
 export function initSquadStackBridge() {
   if (bridgeReady || typeof window === 'undefined') return
   bridgeReady = true
-  // onCallStarted is invoked from the config callback in index.html.
-  window.__ssOnCallStarted = handleCallStarted
-  document.addEventListener('squadstack:agent-event', handleAgentEvent)
   document.addEventListener('conversationalagent:agent-event', handleAgentEvent)
-  if (DEBUG) console.log('[SquadStack] bridge ready (onCallStarted + agent-event listeners)')
+  if (DEBUG) console.log('[SquadStack] bridge ready (agent-event listener)')
 }
