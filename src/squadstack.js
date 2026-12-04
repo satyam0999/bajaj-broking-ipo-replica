@@ -39,7 +39,7 @@ export const AGENT = {
     agentName: 'Ananya',
     botType: 'omnichannel',
     script: 'tagging',
-    agentConfigReferenceId: 'VYIULWKL1S',
+    agentConfigReferenceId: 'KSEX44',
     promptReferenceId: 'SX4874',
     // Instant greeting: the SDK asks /bot/connect for the greeting clip and plays it while the
     // call connects. Needs call_config.instant_greeting enabled on the agent too; with that off
